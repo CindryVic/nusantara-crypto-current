@@ -16,9 +16,10 @@ That score rewards steady positive days and punishes variance hard, so the
 bot is designed to bank many small green days rather than swing for one
 huge one:
 
-- **Basket, long and short** — ten liquid Hyperliquid perps (BTC, ETH, SOL,
-  ZEC, HYPE, XRP, DOGE, AVAX, LINK, NEAR), so a falling market is an
-  opportunity instead of a forced flat day.
+- **Basket, long and short** — eight liquid Hyperliquid perps (BTC, ETH,
+  SOL, ZEC, HYPE, XRP, DOGE, NEAR), so a falling market is an opportunity
+  instead of a forced flat day. Quantities are floored to each venue
+  quantity step, and the bot learns a step from a refusal and retries.
 - **Noise-scaled trend strength** — 24h and 72h momentum plus an EMA slope,
   each divided by the coin's own volatility and passed through `tanh`, so
   one wild coin cannot dominate the book.
