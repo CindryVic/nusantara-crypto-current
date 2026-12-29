@@ -32,7 +32,10 @@ const DRY_RUN = process.env.DRY_RUN === "1";
 const DEADLINE = Date.parse("2027-01-04T21:54:00Z");
 
 // Liquid perp universe; weights below decide how much each name may carry.
-const UNIVERSE = ["BTC", "ETH", "SOL", "ZEC", "HYPE", "XRP", "DOGE", "AVAX", "LINK", "NEAR"];
+// predicted.gg trades each perp in fixed quantity steps and refuses any
+// order off-step, so quantities are floored to the venue increment.
+const UNIVERSE = ["BTC", "ETH", "SOL", "ZEC", "HYPE", "XRP", "DOGE", "NEAR"];
+const QTY_STEP = { BTC: 0.00001, ETH: 0.0001, SOL: 0.01, ZEC: 0.01, HYPE: 0.01, XRP: 1, DOGE: 1, NEAR: 0.1 };
 const GROSS_CAP = 1.6; // max sum of |position| / equity; MPPM(gamma=10) punishes variance, so stay well under the 5x perp limit
 const NAME_CAP = 0.45; // max |position| / equity in one name
 const ORDER_CAP = 0.24; // predicted.gg refuses opens above 25% of equity
@@ -180,8 +183,11 @@ async function cycle() {
     if (Math.abs(delta) > maxStep && Math.sign(delta) === Math.sign(targetNotional || delta)) {
       delta = Math.sign(delta) * maxStep;
     }
-    const qty = Math.abs(delta) / t.price;
+    let qty = Math.abs(delta) / t.price;
+    const step = QTY_STEP[t.coin] ?? 0.01;
+    qty = Math.floor(qty / step) * step;
     if (!(qty > 0)) continue;
+    const decimals = Math.max(0, -Math.floor(Math.log10(step)));
     const clientOrderId = `mf1.${COMMIT8}.${++state.seq}`;
     const order = {
       client_order_id: clientOrderId,
@@ -189,7 +195,7 @@ async function cycle() {
       asset_class: "crypto",
       side: delta > 0 ? "buy" : "sell",
       type: "market",
-      qty: qty.toFixed(6),
+      qty: qty.toFixed(decimals),
       time_in_force: "gtc",
     };
     if (DRY_RUN) {
@@ -202,7 +208,27 @@ async function cycle() {
         `  ${order.side} ${order.qty} ${t.symbol} id=${clientOrderId} status=${accepted.order?.status ?? "accepted"}`,
       );
     } catch (err) {
-      console.log(`  ${t.symbol} order refused: ${err.message}`);
+      // If the venue names a different quantity step, learn it and retry
+      // once at the floored size instead of losing the whole cycle.
+      const match = /"increment":"([0-9.]+)"/.exec(err.message);
+      if (!match) {
+        console.log(`  ${t.symbol} order refused: ${err.message}`);
+      } else {
+        const learned = Number(match[1]);
+        QTY_STEP[t.coin] = learned;
+        const retryQty = Math.floor((Math.abs(delta) / t.price) / learned) * learned;
+        const retryDecimals = Math.max(0, -Math.floor(Math.log10(learned)));
+        order.qty = retryQty.toFixed(retryDecimals);
+        order.client_order_id = `mf1.${COMMIT8}.${++state.seq}`;
+        try {
+          const accepted = await api("/v1/orders", { method: "POST", body: JSON.stringify(order) });
+          console.log(
+            `  ${order.side} ${order.qty} ${t.symbol} id=${order.client_order_id} status=${accepted.order?.status ?? "accepted"} (step ${learned})`,
+          );
+        } catch (retryErr) {
+          console.log(`  ${t.symbol} retry refused: ${retryErr.message}`);
+        }
+      }
     }
     saveState();
   }
