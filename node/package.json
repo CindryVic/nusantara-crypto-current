@@ -1,0 +1,6 @@
+{
+  "name": "nusantara-crypto-current",
+  "private": true,
+  "type": "module",
+  "description": "Live crypto perp trend bot for predicted-crypto-week-02"
+}
